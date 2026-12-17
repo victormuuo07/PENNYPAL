@@ -6,8 +6,6 @@ import BusinessHealthPanel from "@/components/BusinessHealthPanel";
 import TopPerformers from "@/components/TopPerformers";
 import RecentActivity from "@/components/RecentActivity";
 import TradeHistorySinceLaunch from "@/components/TradeHistorySinceLaunch";
-import TaskWidget from "@/components/crm/TaskWidget";
-import { fetchTasks } from "@/lib/crm";
 
 // Never serve a cached/static snapshot — every sale, restock, or expense
 // entered should be reflected on the very next load.
@@ -34,7 +32,7 @@ export default async function DashboardPage() {
   const { data: profile } = await supabase.from("profiles").select("role").eq("id", user!.id).single();
   const isOwner = profile?.role === "owner";
 
-  const [sales, { data: expenses }, tasks] = await Promise.all([
+  const [sales, { data: expenses }] = await Promise.all([
     fetchAllRows<SaleRow>(
       supabase,
       "SALES",
@@ -42,9 +40,6 @@ export default async function DashboardPage() {
       "Date"
     ),
     supabase.from("EXPENSES").select("amount, date, category"),
-    // Returns [] if supabase/crm_schema.sql hasn't been run yet — the
-    // widget below simply doesn't render rather than erroring.
-    fetchTasks(supabase),
   ]);
 
   // "This month vs last month" is what makes a trend arrow meaningful — an
@@ -181,8 +176,6 @@ export default async function DashboardPage() {
         </p>
       </div>
 
-      <TaskWidget tasks={tasks} currentUserId={user!.id} />
-
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <SummaryCard label="This Month's Balance" value={balanceThisMonth} tone="balance" previousValue={balanceLastMonth} />
         <SummaryCard label="This Month's Sales" value={salesThisMonth} tone="positive" previousValue={salesLastMonth} />
@@ -194,7 +187,7 @@ export default async function DashboardPage() {
           format="percent"
           previousValue={profitMarginLastMonth}
         />
-        <SummaryCard label="Total Sales Since Launch (incl. VAT)" value={totalSalesSinceLaunch} tone="positive" />
+        <SummaryCard label="Total Sales Since Launch" value={totalSalesSinceLaunch} tone="positive" />
       </div>
 
       {isOwner && (
