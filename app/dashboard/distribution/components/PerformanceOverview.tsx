@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import type { HotelPerformance, PerformanceTier } from "@/lib/territoryAnalysis";
 import ActivityLog from "@/components/crm/ActivityLog";
+import MapLink from "@/components/MapLink";
 import { fmtDate, type Activity } from "@/lib/crm";
 
 const TIER_STYLES: Record<PerformanceTier, string> = {
@@ -140,7 +141,10 @@ export default function PerformanceOverview({ performance, activitiesByHotel = {
               ) : (
                 <Fragment key={h.id}>
                   <tr className="border-t border-cream-deep">
-                    <td className="px-4 py-3 font-medium">{h.hotel_name}</td>
+                    <td className="px-4 py-3 font-medium">
+                      {h.hotel_name}
+                      <MapLink latitude={h.latitude} longitude={h.longitude} />
+                    </td>
                     <td className="px-4 py-3 text-ink-soft">{h.location}</td>
                     <td className="px-4 py-3 text-right">{h.visit_count}</td>
                     <td className="px-4 py-3 text-right font-medium">

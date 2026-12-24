@@ -52,5 +52,9 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // sw.js, the manifest and icons are fetched by the browser WITHOUT login
+  // cookies (the manifest request is anonymous by spec), so they must skip
+  // the login redirect or the offline app can't install. They contain
+  // nothing private — the /collect page itself still requires login.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|sw\\.js|manifest\\.webmanifest|icons/).*)"],
 };

@@ -13,7 +13,12 @@ const OWNER_ONLY = new Set([
   "/dashboard/team",
   "/dashboard/analytics",
   "/dashboard/qc",
+  "/dashboard/field-inbox",
 ]);
+
+// Opened with a normal link (full page load, not client-side navigation) so
+// the offline app's service worker can cache and serve it with no signal.
+const HARD_NAV = new Set(["/collect"]);
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: "📊" },
@@ -22,6 +27,8 @@ const NAV = [
   { href: "/dashboard/sales", label: "Sales", icon: "💰" },
   { href: "/dashboard/expenses", label: "Expenses", icon: "🧾" },
   { href: "/dashboard/distribution", label: "Distribution", icon: "🚚" },
+  { href: "/collect", label: "Field Collect (offline)", icon: "📍" },
+  { href: "/dashboard/field-inbox", label: "Field Inbox", icon: "📥" },
   { href: "/dashboard/inventory", label: "Inventory & Production", icon: "📦" },
   { href: "/dashboard/qc", label: "Quality & HACCP", icon: "🧪" },
   { href: "/dashboard/commissions", label: "Commissions", icon: "🤝" },
@@ -83,15 +90,24 @@ export default function Sidebar({ role, name }: { role: string; name: string }) 
         <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
           {items.map((item) => {
             const active = pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
+            const linkClass = `flex items-center gap-2 rounded-card px-3 py-2 text-sm transition-colors ${
+              iconOnly ? "justify-center" : ""
+            } ${active ? "bg-white/15 font-medium" : "hover:bg-white/10"}`;
+            if (HARD_NAV.has(item.href)) {
+              return (
+                <a key={item.href} href={item.href} title={iconOnly ? item.label : undefined} className={linkClass}>
+                  <span>{item.icon}</span>
+                  {!iconOnly && item.label}
+                </a>
+              );
+            }
             return (
               <Link
                 key={item.href}
                 href={item.href}
                 onClick={() => setMobileOpen(false)}
                 title={iconOnly ? item.label : undefined}
-                className={`flex items-center gap-2 rounded-card px-3 py-2 text-sm transition-colors ${
-                  iconOnly ? "justify-center" : ""
-                } ${active ? "bg-white/15 font-medium" : "hover:bg-white/10"}`}
+                className={linkClass}
               >
                 <span>{item.icon}</span>
                 {!iconOnly && item.label}

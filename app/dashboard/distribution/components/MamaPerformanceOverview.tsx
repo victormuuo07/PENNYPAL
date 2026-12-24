@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import type { MamaPerformance, PerformanceTier } from "@/lib/territoryAnalysis";
 import ActivityLog from "@/components/crm/ActivityLog";
 import { fmtDate, type Activity } from "@/lib/crm";
+import MapLink from "@/components/MapLink";
 
 const TIER_STYLES: Record<PerformanceTier, string> = {
   Star: "bg-green-50 text-green-700",
@@ -121,7 +122,10 @@ export default function MamaPerformanceOverview({ performance, activitiesByMama 
             ) : (
               <Fragment key={m.id}>
                 <tr className="border-t border-cream-deep">
-                  <td className="px-4 py-3 font-medium">{m.shop_name}</td>
+                  <td className="px-4 py-3 font-medium">
+                    {m.shop_name}
+                    <MapLink latitude={m.latitude} longitude={m.longitude} />
+                  </td>
                   <td className="px-4 py-3 text-ink-soft">{m.location}</td>
                   <td className="px-4 py-3 text-right">{m.visit_count}</td>
                   <td className="px-4 py-3 text-right font-medium">KES {m.total_revenue.toLocaleString()}</td>

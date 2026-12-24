@@ -6,6 +6,10 @@ export type Hotel = {
   contact_person: string | null;
   joined_date: string;
   status: string;
+  // Saved by the field app / the "Capture location" button. Null until set,
+  // and absent entirely until supabase/field_schema.sql has been run.
+  latitude?: number | null;
+  longitude?: number | null;
 };
 
 export type HotelRefill = {
@@ -50,6 +54,8 @@ export type MamaMboga = {
   joined_date: string;
   status: string;
   sales_volume: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 };
 
 export type MamaPurchase = {
