@@ -4,20 +4,7 @@ import { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
-const PRODUCTS: Record<string, { price: number; unit: string }> = {
-  "Sachet (dozen pack) - 40 KES": { price: 40, unit: "sachet" },
-  "Sachet - 5 KES": { price: 5, unit: "sachet" },
-  "Sachet - 20 KES": { price: 20, unit: "sachet" },
-  "Sachet - 40 KES": { price: 40, unit: "sachet" },
-  "Bottle (100g New)": { price: 150, unit: "bottle" },
-  "Bottle (100g Refill)": { price: 120, unit: "bottle" },
-  "Bottle (60g Refill)": { price: 80, unit: "bottle" },
-  "Bottle (30g Refill)": { price: 50, unit: "bottle" },
-};
-
-const CUSTOMER_TYPES = ["Consumer (B2C)", "Shop/Mama Mboga (B2B)", "Hotel/Restaurant"];
-const VAT_RATE = 0.16; // Kenya standard VAT — matches the INVOICES.vat field, so this lines up
-// with what eTIMS will eventually expect once real KRA credentials are wired in.
+import { PRODUCTS, CUSTOMER_TYPES, VAT_RATE } from "@/lib/products";
 
 export default function AddSaleForm({
   salesPersonId,
