@@ -7,6 +7,7 @@ import SaleForm from "./SaleForm";
 import QueueList from "./QueueList";
 import { deleteEntry, getAllEntries, getRef, putEntry, requestPersistentStorage } from "@/lib/field/db";
 import { refreshReference, syncNow } from "@/lib/field/sync";
+import { warmOfflineCache, type OfflineStatus } from "@/lib/field/offline";
 import type { LocalEntry, RefData, SyncResult } from "@/lib/field/types";
 
 type Tab = "venue" | "visit" | "sale" | "queue";
@@ -30,6 +31,7 @@ export default function CollectApp() {
   const [syncInfo, setSyncInfo] = useState<SyncResult | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
+  const [offlineStatus, setOfflineStatus] = useState<OfflineStatus>("preparing");
   const syncingRef = useRef(false);
 
   const pending = entries.filter((e) => e.status === "pending").length;
@@ -74,11 +76,27 @@ export default function CollectApp() {
     void getRef().then(setRefData);
     void requestPersistentStorage();
 
-    if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
-      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
-        /* offline shell is a bonus; collecting still works without it */
-      });
-    }
+    // Store the app on the phone, then double-check every file is really there.
+    // Without this, a phone that opens the app once and then loses signal can
+    // get an unstyled page with dead buttons.
+    const prepareOffline = async () => {
+      if (process.env.NODE_ENV !== "production") {
+        setOfflineStatus("unsupported");
+        return;
+      }
+      if (!("serviceWorker" in navigator)) {
+        setOfflineStatus("unsupported");
+        return;
+      }
+      try {
+        await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+        await navigator.serviceWorker.ready;
+        setOfflineStatus(await warmOfflineCache());
+      } catch {
+        setOfflineStatus("failed");
+      }
+    };
+    void prepareOffline();
 
     if (navigator.onLine) {
       void refreshReference().then((r) => r && setRefData(r));
@@ -88,6 +106,7 @@ export default function CollectApp() {
     const onOnline = () => {
       setOnline(true);
       void runSync();
+      void prepareOffline();
     };
     const onOffline = () => setOnline(false);
     const onVisible = () => {
@@ -191,6 +210,18 @@ export default function CollectApp() {
           <div className="rounded-card bg-red-50 border border-red-bright/30 text-red-bright text-sm p-3">
             {storageError} Entries can&apos;t be saved on this phone. Try a different browser, and avoid private/incognito mode.
           </div>
+        )}
+
+        {offlineStatus === "ready" && (
+          <p className="text-xs text-green-700 text-center">✓ Ready for offline use. You can lose signal and keep collecting.</p>
+        )}
+        {offlineStatus === "preparing" && (
+          <p className="text-xs text-ink-soft text-center">⏳ Preparing offline mode… keep this page open until you see “Ready for offline use”.</p>
+        )}
+        {offlineStatus === "failed" && (
+          <p className="text-xs text-red-bright text-center">
+            ⚠️ Offline mode isn&apos;t ready yet. Stay connected and reload this page once, and wait for “Ready for offline use” before going out.
+          </p>
         )}
 
         {(pending > 0 || failed > 0 || syncInfo?.state === "auth") && (

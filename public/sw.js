@@ -8,22 +8,54 @@
  *
  * Bump VERSION to force every phone to drop its old cache.
  */
-const VERSION = "v1";
+const VERSION = "v2";
 const SHELL = `pennypal-shell-${VERSION}`;
 const STATIC = `pennypal-static-${VERSION}`;
 const NAV_TIMEOUT_MS = 6000;
+
+// Files the page needs to run: its scripts, stylesheets and fonts. If even one
+// is missing from the cache, the offline page shows up unstyled and dead, so
+// we fetch all of them up front instead of waiting for the page to ask.
+const ASSET_RE = /\/_next\/static\/[^"'\s\\<>()]+\.(?:js|css|woff2?|ttf|otf|png|jpg|jpeg|svg|webp|avif)/g;
+
+async function cacheAsset(cache, url) {
+  if (await cache.match(url)) return true;
+  try {
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (!res.ok) return false;
+    await cache.put(url, res.clone());
+    // Stylesheets pull in fonts/images of their own.
+    if (url.endsWith(".css")) {
+      const css = await res.clone().text();
+      const inner = css.match(ASSET_RE) || [];
+      for (const u of new Set(inner)) await cacheAsset(cache, u);
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function precacheApp() {
+  const res = await fetch("/collect", { credentials: "include" });
+  // A redirect means "not signed in": nothing useful to cache yet.
+  if (!res.ok || res.redirected) return;
+  const html = await res.clone().text();
+  const shell = await caches.open(SHELL);
+  const statics = await caches.open(STATIC);
+  for (const u of new Set(html.match(ASSET_RE) || [])) await cacheAsset(statics, u);
+  for (const icon of ["/icons/icon-192.png", "/icons/icon-512.png"]) await cacheAsset(statics, icon);
+  // Page last: it is only "offline ready" once everything it points to is stored.
+  await shell.put("/collect", res);
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       try {
-        // Cache the page now so it's available the very first time the phone goes offline.
-        const res = await fetch("/collect", { credentials: "include" });
-        if (res.ok && !res.redirected) {
-          await (await caches.open(SHELL)).put("/collect", res);
-        }
+        await precacheApp();
       } catch (_) {
-        /* installing while offline is fine — it will be cached on the next online visit */
+        /* installing while offline is fine — the page itself tops the cache up on the next online visit */
       }
       await self.skipWaiting();
     })()
@@ -48,7 +80,7 @@ function fetchWithTimeout(request, ms) {
   return fetch(request, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
 }
 
-async function collectPage(request) {
+async function collectPage(request, event) {
   const cache = await caches.open(SHELL);
   try {
     const res = await fetchWithTimeout(request, NAV_TIMEOUT_MS);
@@ -56,6 +88,8 @@ async function collectPage(request) {
     // must never overwrite the cached app.
     if (res.ok && !res.redirected) {
       await cache.put("/collect", res.clone());
+      // A new deploy changes the file names; fetch the new ones in the background.
+      event.waitUntil(precacheApp().catch(() => {}));
     }
     return res;
   } catch (_) {
@@ -87,7 +121,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === "navigate" && (url.pathname === "/collect" || url.pathname.startsWith("/collect/"))) {
-    event.respondWith(collectPage(request));
+    event.respondWith(collectPage(request, event));
     return;
   }
 
