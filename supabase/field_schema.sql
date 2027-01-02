@@ -29,6 +29,22 @@
 --                  hotel refill / mama purchase link). An owner can also
 --                  approve them from the inbox if auto-posting failed.
 
+-- 0. Who counts as staff ---------------------------------------------------
+-- Owners and reps are "staff". Shop accounts (shopkeepers using the retail
+-- side of PennyPal) are logged in too, but must never touch SpiseUp's own
+-- records. Same definition as supabase/staff_security.sql, repeated here so
+-- this file works whichever of the two you run first.
+create or replace function public.is_staff()
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (select 1 from public.profiles where id = auth.uid() and role in ('owner', 'rep'))
+$$;
+grant execute on function public.is_staff() to authenticated;
+
 -- 1. GPS + photo on the venue tables ---------------------------------------
 alter table public."HOTELS"       add column if not exists latitude        numeric;
 alter table public."HOTELS"       add column if not exists longitude       numeric;
@@ -69,11 +85,11 @@ drop policy if exists "field entries read" on public."FIELD_ENTRIES";
 create policy "field entries read" on public."FIELD_ENTRIES" for select
   using (public.is_owner() or collected_by = auth.uid());
 
--- Anyone logged in can submit, but only as themselves and only as 'pending'
--- (a rep can't mark their own entry approved).
+-- Any staff member can submit, but only as themselves and only as 'pending'
+-- (a rep can't mark their own entry approved; a shop account can't submit).
 drop policy if exists "field entries insert own" on public."FIELD_ENTRIES";
 create policy "field entries insert own" on public."FIELD_ENTRIES" for insert
-  with check (collected_by = auth.uid() and status = 'pending');
+  with check (collected_by = auth.uid() and status = 'pending' and public.is_staff());
 
 -- Only owners edit / review / delete.
 drop policy if exists "owners update field entries" on public."FIELD_ENTRIES";
@@ -137,7 +153,7 @@ on conflict (id) do nothing;
 
 drop policy if exists "field photos upload own" on storage.objects;
 create policy "field photos upload own" on storage.objects for insert to authenticated
-  with check (bucket_id = 'field-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+  with check (bucket_id = 'field-photos' and (storage.foldername(name))[1] = auth.uid()::text and public.is_staff());
 
 drop policy if exists "field photos read" on storage.objects;
 create policy "field photos read" on storage.objects for select to authenticated
@@ -187,6 +203,10 @@ declare
   v_dup_cust   text;
   v_stage      text;
 begin
+  if not public.is_staff() then
+    raise exception 'Only staff can post field entries';
+  end if;
+
   select * into e from public."FIELD_ENTRIES" where id = p_id for update;
   if not found then
     raise exception 'Field entry not found';
