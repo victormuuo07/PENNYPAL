@@ -1,5 +1,5 @@
 export type EntryType = "venue" | "visit" | "sale";
-export type VenueType = "hotel" | "restaurant" | "mama_mboga" | "shop";
+export type VenueType = "hotel" | "restaurant" | "mama_mboga" | "shop" | "other";
 
 /**
  * Local lifecycle of an entry on the phone:

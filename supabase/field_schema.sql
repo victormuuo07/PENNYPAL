@@ -11,14 +11,20 @@
 --      create a duplicate row.
 --   3. A private "field-photos" storage bucket for venue/shelf photos.
 --   4. promote_field_entry() — turns a staged entry into the real records
---      (HOTELS / MAMA_MBOGAS + LOCATIONS, ACTIVITIES, or SALES + refill/
---      purchase + INVOICES) in ONE transaction.
+--      (HOTELS / MAMA_MBOGAS + LOCATIONS, PROSPECTS, ACTIVITIES, or SALES +
+--      refill/purchase + INVOICES) in ONE transaction.
+--   5. PROSPECTS — outlets that don't stock SpiseUp yet (name, GPS, phone,
+--      stage). Kept in their own table so they never pollute customer lists,
+--      silent-hotel alerts or sales analytics. convert_prospect() moves one
+--      into HOTELS / MAMA_MBOGAS when it becomes a customer.
+--
+-- Re-running this whole file is safe and is how you pick up updates.
 --
 -- Who gets what
---   New venues  -> wait in the Field Inbox until an owner approves them
---                  (field data is messy; your hotel scoring depends on clean
---                  venue records).
---   Visits and  -> posted automatically when the phone syncs, using the same
+--   New CUSTOMER venues -> wait in the Field Inbox until an owner approves
+--                  them (your hotel scoring depends on clean venue records).
+--   Prospects,  -> posted automatically when the phone syncs. Prospects go to
+--   visits and     PROSPECTS; sales use the same
 --   sales          rules as the normal Sales form (invoice number, VAT,
 --                  hotel refill / mama purchase link). An owner can also
 --                  approve them from the inbox if auto-posting failed.
@@ -77,6 +83,51 @@ drop policy if exists "owners delete field entries" on public."FIELD_ENTRIES";
 create policy "owners delete field entries" on public."FIELD_ENTRIES" for delete
   using (public.is_owner());
 
+-- 2b. Prospects ------------------------------------------------------------
+create table if not exists public."PROSPECTS" (
+  id                 uuid primary key default gen_random_uuid(),
+  name               text not null,
+  outlet_type        text not null default 'shop'
+                       check (outlet_type in ('hotel', 'restaurant', 'mama_mboga', 'shop', 'other')),
+  stage              text not null default 'new'
+                       check (stage in ('new', 'contacted', 'interested', 'sampled', 'not_interested', 'customer')),
+  location           text,
+  latitude           numeric,
+  longitude          numeric,
+  gps_accuracy_m     numeric,
+  contact_person     text,
+  phone              text,
+  decision_maker     text,
+  best_visit_day     text,
+  competitor         text,          -- what they stock instead of SpiseUp, if anything
+  stock_notes        text,
+  notes              text,
+  photo_path         text,
+  collected_by       uuid references auth.users(id) on delete set null,
+  collected_by_name  text,
+  collected_at       timestamptz not null default now(),
+  field_entry_id     uuid unique,   -- the phone entry it came from (makes re-posting harmless)
+  duplicate_of       uuid,          -- set when a prospect with the same name already existed
+  converted_to_type  text,          -- 'hotel' | 'shop' once it becomes a customer
+  converted_to_id    uuid,
+  converted_at       timestamptz,
+  created_at         timestamptz not null default now()
+);
+
+create index if not exists prospects_stage_idx on public."PROSPECTS" (stage);
+create index if not exists prospects_collector_idx on public."PROSPECTS" (collected_by);
+
+alter table public."PROSPECTS" enable row level security;
+
+-- Owners manage everything. A rep can see the prospects they collected
+-- themselves (rows are only ever created through promote_field_entry).
+drop policy if exists "owners manage prospects" on public."PROSPECTS";
+create policy "owners manage prospects" on public."PROSPECTS" for all
+  using (public.is_owner()) with check (public.is_owner());
+drop policy if exists "reps read own prospects" on public."PROSPECTS";
+create policy "reps read own prospects" on public."PROSPECTS" for select
+  using (collected_by = auth.uid());
+
 -- 3. Photo storage ---------------------------------------------------------
 -- Private bucket, JPEG only, 5 MB cap. Each user can only write inside a
 -- folder named after their own user id; owners can read everything.
@@ -131,6 +182,10 @@ declare
   v_status     text;
   v_inv_no     text;
   v_sale_id    uuid;
+  v_is_prospect boolean;
+  v_dup_id     uuid;
+  v_dup_cust   text;
+  v_stage      text;
 begin
   select * into e from public."FIELD_ENTRIES" where id = p_id for update;
   if not found then
@@ -145,11 +200,14 @@ begin
     raise exception 'This entry was rejected';
   end if;
 
-  if not (public.is_owner() or (e.collected_by = auth.uid() and e.entry_type in ('visit', 'sale'))) then
+  p := e.payload;
+  v_is_prospect := e.entry_type = 'venue' and coalesce(p ->> 'relationship', 'customer') = 'prospect';
+
+  if not (public.is_owner()
+          or (e.collected_by = auth.uid() and (e.entry_type in ('visit', 'sale') or v_is_prospect))) then
     raise exception 'Only an owner can approve this entry';
   end if;
 
-  p := e.payload;
   v_date := coalesce(nullif(p ->> 'date', '')::date, (e.collected_at at time zone 'Africa/Nairobi')::date);
 
   -- ---------------------------------------------------------------- venue
@@ -167,7 +225,47 @@ begin
     );
     v_location := nullif(btrim(coalesce(p ->> 'location', '')), '');
 
-    if v_vtype in ('hotel', 'restaurant') then
+    if v_is_prospect then
+      v_stage := coalesce(nullif(p ->> 'stage', ''), 'new');
+      if v_stage not in ('new', 'contacted', 'interested', 'sampled', 'not_interested') then
+        v_stage := 'new';
+      end if;
+      if v_vtype not in ('hotel', 'restaurant', 'mama_mboga', 'shop', 'other') then
+        v_vtype := 'shop';
+      end if;
+
+      -- Never blocks a sync: a repeat name is saved but flagged for you to look at.
+      select id into v_dup_id from public."PROSPECTS"
+        where lower(btrim(name)) = lower(v_name) order by created_at limit 1;
+      select hotel_name into v_dup_cust from public."HOTELS" where lower(btrim(hotel_name)) = lower(v_name) limit 1;
+      if v_dup_cust is null then
+        select shop_name into v_dup_cust from public."MAMA_MBOGAS" where lower(btrim(shop_name)) = lower(v_name) limit 1;
+      end if;
+
+      insert into public."PROSPECTS"
+        (name, outlet_type, stage, location, latitude, longitude, gps_accuracy_m, contact_person, phone,
+         decision_maker, best_visit_day, competitor, stock_notes, notes, photo_path,
+         collected_by, collected_by_name, collected_at, field_entry_id, duplicate_of)
+      values
+        (v_name, v_vtype, v_stage, v_location, e.latitude, e.longitude, e.accuracy_m,
+         nullif(btrim(coalesce(p ->> 'contact_person', '')), ''),
+         nullif(btrim(coalesce(p ->> 'phone', '')), ''),
+         nullif(btrim(coalesce(p ->> 'decision_maker', '')), ''),
+         nullif(btrim(coalesce(p ->> 'best_visit_day', '')), ''),
+         nullif(btrim(coalesce(p ->> 'competitor', '')), ''),
+         nullif(btrim(coalesce(p ->> 'stock_notes', '')), ''),
+         concat_ws(' | ',
+           nullif(btrim(coalesce(p ->> 'notes', '')), ''),
+           case when v_dup_cust is not null then 'Possible existing customer: ' || v_dup_cust end),
+         e.photo_path, e.collected_by, e.collected_by_name, e.collected_at, e.id, v_dup_id)
+      on conflict (field_entry_id) do nothing
+      returning id into v_new_id;
+
+      if v_new_id is null then
+        select id into v_new_id from public."PROSPECTS" where field_entry_id = e.id;
+      end if;
+
+    elsif v_vtype in ('hotel', 'restaurant') then
       if not p_force and exists (select 1 from public."HOTELS" where lower(btrim(hotel_name)) = lower(v_name)) then
         raise exception 'DUPLICATE: a hotel/restaurant named "%" already exists', v_name;
       end if;
@@ -193,7 +291,8 @@ begin
     end if;
 
     -- Also keep a row in LOCATIONS (the table meant for map coordinates).
-    if e.latitude is not null and e.longitude is not null then
+    -- Customers only: prospects keep their coordinates in PROSPECTS.
+    if not v_is_prospect and e.latitude is not null and e.longitude is not null then
       insert into public."LOCATIONS" (id, location_name, latitude, longitude, area, customer_type, address, notes)
       values (
         gen_random_uuid(), v_name, e.latitude, e.longitude, v_location,
@@ -299,3 +398,80 @@ end;
 $$;
 
 grant execute on function public.promote_field_entry(uuid, boolean) to authenticated;
+
+-- 5. Turn a prospect into a customer ---------------------------------------
+-- Owner only. Copies everything useful (GPS, photo, contact, notes) into
+-- HOTELS or MAMA_MBOGAS, records where it went, and marks the prospect as a
+-- customer so it drops off the "to win" list. p_force skips the same-name check.
+create or replace function public.convert_prospect(p_id uuid, p_force boolean default false)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  r        public."PROSPECTS"%rowtype;
+  v_id     uuid;
+  v_kind   text;
+  v_notes  text;
+begin
+  if not public.is_owner() then
+    raise exception 'Only an owner can convert a prospect';
+  end if;
+
+  select * into r from public."PROSPECTS" where id = p_id for update;
+  if not found then
+    raise exception 'Prospect not found';
+  end if;
+  if r.converted_to_id is not null then
+    return r.converted_to_id::text;   -- already done; harmless to call again
+  end if;
+
+  v_notes := concat_ws(' | ',
+    case when r.stock_notes is not null then 'Stock: ' || r.stock_notes end,
+    r.notes,
+    case when r.competitor is not null then 'Previously stocked: ' || r.competitor end,
+    'Converted from prospect (found by ' || coalesce(r.collected_by_name, 'the team') || ')');
+
+  if r.outlet_type in ('hotel', 'restaurant') then
+    v_kind := 'hotel';
+    if not p_force and exists (select 1 from public."HOTELS" where lower(btrim(hotel_name)) = lower(btrim(r.name))) then
+      raise exception 'DUPLICATE: a hotel/restaurant named "%" already exists', r.name;
+    end if;
+    insert into public."HOTELS"
+      (hotel_name, location, contact_phone, contact_person, joined_date, status, notes,
+       latitude, longitude, gps_accuracy_m, photo_path)
+    values
+      (r.name, r.location, r.phone, r.contact_person, (now() at time zone 'Africa/Nairobi')::date, 'Active', v_notes,
+       r.latitude, r.longitude, r.gps_accuracy_m, r.photo_path)
+    returning id into v_id;
+  else
+    v_kind := 'shop';
+    if not p_force and exists (select 1 from public."MAMA_MBOGAS" where lower(btrim(shop_name)) = lower(btrim(r.name))) then
+      raise exception 'DUPLICATE: a shop named "%" already exists', r.name;
+    end if;
+    insert into public."MAMA_MBOGAS"
+      (shop_name, location, contact_phone, joined_date, status, notes,
+       latitude, longitude, gps_accuracy_m, photo_path)
+    values
+      (r.name, r.location, r.phone, (now() at time zone 'Africa/Nairobi')::date, 'Active', v_notes,
+       r.latitude, r.longitude, r.gps_accuracy_m, r.photo_path)
+    returning id into v_id;
+  end if;
+
+  if r.latitude is not null and r.longitude is not null then
+    insert into public."LOCATIONS" (id, location_name, latitude, longitude, area, customer_type, address, notes)
+    values (gen_random_uuid(), r.name, r.latitude, r.longitude, r.location,
+            case when v_kind = 'hotel' then 'Hotel/Restaurant' else 'Shop/Mama Mboga (B2B)' end,
+            r.location, 'Accuracy ±' || coalesce(round(r.gps_accuracy_m)::text, '?') || ' m. Converted from prospect.');
+  end if;
+
+  update public."PROSPECTS"
+     set stage = 'customer', converted_to_type = v_kind, converted_to_id = v_id, converted_at = now()
+   where id = p_id;
+
+  return v_id::text;
+end;
+$$;
+
+grant execute on function public.convert_prospect(uuid, boolean) to authenticated;

@@ -29,6 +29,7 @@ const VENUE_LABEL: Record<string, string> = {
   restaurant: "Restaurant",
   mama_mboga: "Mama Mboga",
   shop: "Shop / Kiosk",
+  other: "Other",
 };
 const TYPE_ICON = { venue: "📍", visit: "🚶", sale: "💰" } as const;
 const FILTERS = ["pending", "approved", "rejected", "all"] as const;
