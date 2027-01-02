@@ -144,9 +144,10 @@ async function sendOne(entry: LocalEntry, userId: string, fallbackName: string |
     return fail(insErr.message);
   }
 
-  // 3. Visits and sales post themselves; new venues wait for an owner.
-  let note: string | null = entry.entry_type === "venue" ? "Sent — waiting for owner approval." : null;
-  if (entry.entry_type !== "venue") {
+  // 3. Visits, sales and prospects post themselves; new CUSTOMER venues wait for an owner.
+  const autoPost = entry.entry_type !== "venue" || entry.payload.relationship === "prospect";
+  let note: string | null = autoPost ? null : "Sent — waiting for owner approval.";
+  if (autoPost) {
     const { error: rpcErr } = await supabase.rpc("promote_field_entry", { p_id: entry.id });
     if (rpcErr) {
       if (isNetworkError(rpcErr)) return "stop-network";
