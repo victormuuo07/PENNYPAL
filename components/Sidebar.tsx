@@ -16,6 +16,7 @@ const OWNER_ONLY = new Set([
   "/dashboard/field-inbox",
   "/dashboard/prospects",
   "/dashboard/map",
+  "/dashboard/routes",
 ]);
 
 // Opened with a normal link (full page load, not client-side navigation) so
@@ -33,6 +34,7 @@ const NAV = [
   { href: "/dashboard/field-inbox", label: "Field Inbox", icon: "📥" },
   { href: "/dashboard/prospects", label: "Prospects", icon: "🎯" },
   { href: "/dashboard/map", label: "Map", icon: "🗺️" },
+  { href: "/dashboard/routes", label: "Route planner", icon: "🧭" },
   { href: "/dashboard/inventory", label: "Inventory & Production", icon: "📦" },
   { href: "/dashboard/qc", label: "Quality & HACCP", icon: "🧪" },
   { href: "/dashboard/commissions", label: "Commissions", icon: "🤝" },
